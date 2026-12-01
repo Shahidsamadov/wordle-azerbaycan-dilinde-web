@@ -927,18 +927,85 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
    *
    *   "darkTheme" / "colorBlindTheme"
    *
-   * `parse()` never throws for a missing key (it falls back to the defaults in
-   * `data`), but a *corrupt* value would make JSON.parse throw, so callers are
-   * expected to keep the stored shape backwards compatible.
+   * Every read goes through `storageGet` / `parseJSON`, so blocked storage and
+   * corrupt values fall back to the defaults in `data` instead of throwing.
+   * Writes go through `storageSet`, which ignores quota/private-mode failures.
    * ------------------------------------------------------------------------ */
   /**
+   * Read a localStorage key without letting a blocked storage (Safari private
+   * mode, disabled cookies, a sandboxed iframe) throw.
+   * @param {string} key
+   * @return {?string}
+   */
+  function storageGet(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch (e) {
+      return null;
+    }
+  }
+  /**
+   * Persist a value, ignoring storage failures.  The game must keep working in
+   * memory even when nothing can be written.
+   * @param {string} key
+   * @param {string} value
+   * @return {undefined}
+   */
+  function storageSet(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (e) {
+      /* storage unavailable - the session simply will not be remembered */
+    }
+  }
+  /**
+   * Parse JSON defensively.  A corrupt or hand-edited localStorage entry used
+   * to throw inside a custom-element constructor and break the whole game, so
+   * every read goes through here.
+   * @param {?string} raw
+   * @param {?} fallback
+   * @return {?}
+   */
+  function parseJSON(raw, fallback) {
+    if (!raw) {
+      return fallback;
+    }
+    try {
+      return JSON.parse(raw);
+    } catch (e) {
+      return fallback;
+    }
+  }
+  /**
    * Read the saved game state, merged over the defaults in `data`.
+   *
+   * The merge matters: a value written by an older build may be missing fields
+   * that newer code assumes exist.  The array guards make a truncated or
+   * hand-edited entry harmless instead of crashing the constructor.
    * @return {?}
    */
   function parse() {
-    /** @type {string} */
-    var favs_data = window.localStorage.getItem(url) || JSON.stringify(data);
-    return JSON.parse(favs_data);
+    var stored = parseJSON(storageGet(url), null);
+    if (!stored || "object" !== typeof stored) {
+      stored = {};
+    }
+    var merged = {};
+    var name;
+    for (name in data) {
+      if (Object.prototype.hasOwnProperty.call(data, name)) {
+        merged[name] = Object.prototype.hasOwnProperty.call(stored, name) ? stored[name] : data[name];
+      }
+    }
+    if (!Array.isArray(merged.boardState) || 6 !== merged.boardState.length) {
+      merged.boardState = ["", "", "", "", "", ""];
+    }
+    if (!Array.isArray(merged.evaluations) || 6 !== merged.evaluations.length) {
+      merged.evaluations = [null, null, null, null, null, null];
+    }
+    if ("number" !== typeof merged.rowIndex) {
+      merged.rowIndex = 0;
+    }
+    return merged;
   }
   /**
    * Persist a partial game-state update.  Only the keys present in `rows` are
@@ -948,9 +1015,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
    */
   function done(rows) {
     var createdRows = parse();
-    !function(showThumb) {
-      window.localStorage.setItem(url, JSON.stringify(showThumb));
-    }(_afterCreateRow(createdRows, rows));
+    storageSet(url, JSON.stringify(_afterCreateRow(createdRows, rows)));
   }
   /**
    * Forward an event to Google Analytics through the global dataLayer.
@@ -1155,6 +1220,30 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
     return true;
   }
   /**
+   * Normalise a keyboard event key into a lowercase Azerbaijani letter, or ""
+   * when the key is not part of the alphabet.
+   *
+   * `toLocaleLowerCase("az")` is required instead of `toLowerCase()`: in
+   * Azerbaijani the uppercase "I" lowercases to "ı" (dotless) and "İ" to "i".
+   * The default JavaScript mapping gets both wrong, which used to silently drop
+   * Shift/CapsLock input from a physical keyboard.
+   *
+   * @param {string} key
+   * @return {string}
+   */
+  function normalizeLetter(key) {
+    if ("string" !== typeof key || 1 !== key.length) {
+      return "";
+    }
+    var lower;
+    try {
+      lower = key.toLocaleLowerCase("az");
+    } catch (e) {
+      lower = key.toLowerCase();
+    }
+    return 1 === lower.length && choices.indexOf(lower) >= 0 ? lower : "";
+  }
+  /**
    * The answer for a given day.
    * @param {!Date} a
    * @return {?}
@@ -1210,10 +1299,8 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
    * @return {?}
    */
   function deepClone() {
-    /** @type {string} */
-    var favs_data = window.localStorage.getItem(STORAGE_KEY_MOCKSTORE) || JSON.stringify(train1or);
     /** @type {?} */
-    var stored = JSON.parse(favs_data);
+    var stored = parseJSON(storageGet(STORAGE_KEY_MOCKSTORE), null);
     if (!stored || "object" !== typeof stored) {
       stored = {};
     }
@@ -1282,7 +1369,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
       return k !== FAIL_GUESS_KEY ? i = i + Number(k) * width : i;
     }, 0) / data.gamesWon);
     (function(commitData) {
-      window.localStorage.setItem(STORAGE_KEY_MOCKSTORE, JSON.stringify(commitData));
+      storageSet(STORAGE_KEY_MOCKSTORE, JSON.stringify(commitData));
     })(data);
   }
   /**
@@ -1596,7 +1683,12 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
           });
         })(time.text).then(end, range);
       } else {
-        navigator.share(time);
+        navigator.share(time).catch(function(error) {
+          // Dismissing the native share sheet is not a failure.
+          if (!error || "AbortError" !== error.name) {
+            range();
+          }
+        });
       }
     } catch (e) {
       range();
@@ -1887,11 +1979,11 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
         mode : "open"
       });
       /** @type {*} */
-      var a = JSON.parse(window.localStorage.getItem(shop_id));
+      var a = parseJSON(storageGet(shop_id), null);
       /** @type {boolean} */
       var oldMatches = window.matchMedia("(prefers-color-scheme: dark)").matches;
       /** @type {*} */
-      var addBtnElement = JSON.parse(window.localStorage.getItem(STORE_ID));
+      var addBtnElement = parseJSON(storageGet(STORE_ID), null);
       return true === a || false === a ? element.setDarkTheme(a) : oldMatches && element.setDarkTheme(true), true !== addBtnElement && false !== addBtnElement || element.setColorBlindTheme(addBtnElement), element;
     }
     on(update, e);
@@ -1908,7 +2000,12 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
         }
         /** @type {boolean} */
         this.isDarkTheme = e;
-        window.localStorage.setItem(shop_id, JSON.stringify(e));
+        storageSet(shop_id, JSON.stringify(e));
+        /** @type {(Element|null)} */
+        var themeColor = document.querySelector('meta[name="theme-color"]');
+        if (themeColor) {
+          themeColor.setAttribute("content", e ? "#121213" : "#6aaa64");
+        }
       }
     }, {
       key : "setColorBlindTheme",
@@ -1922,7 +2019,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
         }
         /** @type {boolean} */
         this.isColorBlindTheme = e;
-        window.localStorage.setItem(STORE_ID, JSON.stringify(e));
+        storageSet(STORE_ID, JSON.stringify(e));
       }
     }, {
       key : "connectedCallback",
@@ -2442,8 +2539,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
   /** @type {!Element} */
   var content = document.createElement("template");
   /** @type {string} */
-  content.innerHTML = '\n  <style>\n    .toast {\n      position: relative;\n      margin: 16px;\n      background-color: var(--color-tone-1);\n      color: var(--color-tone-7);\n      padding: 16px;\n      border: none;\n      border-radius: 4px;\n      opacity: 1;\n      transition: opacity 300ms cubic-bezier(0.645, 0.045, 0.355, 1);\n      font-weight: 700;\n    }\n    .win {\n      background-color: var(--color-correct);\n      color: var(--tile-text-color);\n    }\n    .fade {\n      opacity: 0;\n    }\n  </style>\n  <div class="toast"></div>\n';
-  var wndMain;
+  content.innerHTML = '\n  <style>\n    .toast {\n      position: relative;\n      margin: 16px;\n      background-color: var(--color-tone-1);\n      color: var(--color-tone-7);\n      padding: 16px;\n      border: none;\n      border-radius: 4px;\n      opacity: 1;\n      transition: opacity 300ms cubic-bezier(0.645, 0.045, 0.355, 1);\n      font-weight: 700;\n    }\n    .fade {\n      opacity: 0;\n    }\n  </style>\n  <div class="toast"></div>\n';
   /* ------------------------------------------------------------------------ *
    * <game-toast> - SMALL NOTIFICATION BUBBLE
    * ------------------------------------------------------------------------ *
@@ -7457,11 +7553,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
   /** @type {!Element} */
   var post = document.createElement("template");
   /** @type {string} */
-  post.innerHTML = "\n  <style>\n  .toaster {\n    position: absolute;\n    top: 10%;\n    left: 50%;\n    transform: translate(-50%, 0);\n    pointer-events: none;\n    width: fit-content;\n  }\n  #game-toaster {\n    z-index: ".concat(1E3, ";\n  }\n  #system-toaster {\n    z-index: ").concat(4E3, ';\n  }\n\n  #game {\n    width: 100%;\n    max-width: var(--game-max-width);\n    margin: 0 auto;\n    height: 100%;\n    display: flex;\n    flex-direction: column;\n  }\n  header {\n    display: flex;\n    justify-content: space-between;\n    align-items: center;\n    height: var(--header-height);\n    color: var(--color-tone-1);\n    border-bottom: 1px solid var(--color-tone-4);\n  }\n  header .title {\n    font-weight: 700;\n    font-size: 36px;\n    letter-spacing: 0.2rem;\n    text-transform: uppercase;\n    text-align: center;\n    position: absolute;\n    left: 0;\n    right: 0;\n    pointer-events: none;\n  }\n\n  @media (max-width: 360px) {\n    header .title {\n      font-size: 22px;\n      letter-spacing: 0.1rem;\n    }\n  }\n\n  #board-container {\n    display: flex;\n    justify-content: center;\n    align-items: center;\n    flex-grow: 1;\n    overflow: hidden;\n  }\n  #board {\n    display: grid;\n    grid-template-rows: repeat(6, 1fr);\n    grid-gap: 5px;\n    padding:10px;\n    box-sizing: border-box;\n  }\n  button.icon {\n    background: none;\n    border: none;\n    cursor: pointer;\n    padding: 0 4px;\n  }\n\n  #debug-tools {\n    position: absolute;\n    bottom: 0;\n  }\n\n  </style>\n  <game-theme-manager>\n    <div id="game">\n      <header>\n        <div class="menu">\n          <button id="help-button" class="icon" aria-label="Qaydalar">\n            <game-icon icon="help"></game-icon>\n          </button>\n        </div>\n        <div class="title">\n         WORDLE🇦🇿\n        </div>\n        <div class="menu">\n          <button id="statistics-button" class="icon" aria-label="Statistika">\n            <game-icon icon="statistics"></game-icon>\n          </button>\n          <button id="settings-button" class="icon" aria-label="Ayarlar">\n            <game-icon icon="settings"></game-icon>\n          </button>\n        </div>\n      </header>\n        <div id="board-container">\n          <div id="board"></div>\n        </div>\n        <game-keyboard></game-keyboard>\n        <game-modal></game-modal>\n        <game-page></game-page>\n        <div class="toaster" id="game-toaster" role="status" aria-live="polite" aria-atomic="true"></div>\n        <div class="toaster" id="system-toaster" role="status" aria-live="polite" aria-atomic="true"></div>\n    </div>\n  </game-theme-manager>\n  <div id="debug-tools"></div>\n');
-  /** @type {!Element} */
-  var form = document.createElement("template");
-  /** @type {string} */
-  form.innerHTML = '\n<button id="reveal">reveal</button>\n<button id="shake">shake</button>\n<button id="bounce">bounce</button>\n<button id="toast">toast</button>\n<button id="modal">modal</button>\n';
+  post.innerHTML = "\n  <style>\n  .toaster {\n    position: absolute;\n    top: 10%;\n    left: 50%;\n    transform: translate(-50%, 0);\n    pointer-events: none;\n    width: fit-content;\n  }\n  #game-toaster {\n    z-index: ".concat(1E3, ";\n  }\n  #system-toaster {\n    z-index: ").concat(4E3, ';\n  }\n\n  #game {\n    width: 100%;\n    max-width: var(--game-max-width);\n    margin: 0 auto;\n    height: 100%;\n    display: flex;\n    flex-direction: column;\n  }\n  header {\n    display: flex;\n    justify-content: space-between;\n    align-items: center;\n    height: var(--header-height);\n    color: var(--color-tone-1);\n    border-bottom: 1px solid var(--color-tone-4);\n  }\n  header .title {\n    font-weight: 700;\n    font-size: 36px;\n    letter-spacing: 0.2rem;\n    text-transform: uppercase;\n    text-align: center;\n    position: absolute;\n    left: 0;\n    right: 0;\n    pointer-events: none;\n  }\n\n  @media (max-width: 360px) {\n    header .title {\n      font-size: 22px;\n      letter-spacing: 0.1rem;\n    }\n  }\n\n  #board-container {\n    display: flex;\n    justify-content: center;\n    align-items: center;\n    flex-grow: 1;\n    overflow: hidden;\n  }\n  #board {\n    display: grid;\n    grid-template-rows: repeat(6, 1fr);\n    grid-gap: 5px;\n    padding:10px;\n    box-sizing: border-box;\n  }\n  button.icon {\n    background: none;\n    border: none;\n    cursor: pointer;\n    padding: 0 4px;\n  }\n\n  button.icon:focus-visible {\n    outline: 2px solid var(--color-tone-1);\n    outline-offset: 2px;\n  }\n\n  </style>\n  <game-theme-manager>\n    <div id="game">\n      <header>\n        <div class="menu">\n          <button id="help-button" class="icon" aria-label="Qaydalar">\n            <game-icon icon="help"></game-icon>\n          </button>\n        </div>\n        <div class="title">\n         WORDLE🇦🇿\n        </div>\n        <div class="menu">\n          <button id="statistics-button" class="icon" aria-label="Statistika">\n            <game-icon icon="statistics"></game-icon>\n          </button>\n          <button id="settings-button" class="icon" aria-label="Ayarlar">\n            <game-icon icon="settings"></game-icon>\n          </button>\n        </div>\n      </header>\n        <div id="board-container">\n          <div id="board"></div>\n        </div>\n        <game-keyboard></game-keyboard>\n        <game-modal></game-modal>\n        <game-page></game-page>\n        <div class="toaster" id="game-toaster" role="status" aria-live="polite" aria-atomic="true"></div>\n        <div class="toaster" id="system-toaster" role="status" aria-live="polite" aria-atomic="true"></div>\n    </div>\n  </game-theme-manager>\n');
   /* ------------------------------------------------------------------------ *
    * GAME STATUS VALUES
    * ------------------------------------------------------------------------ *
@@ -7527,7 +7619,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
         // leave the device: it would be sent to a third party before the player
         // has even started guessing.
         level_name : "#".concat(self.dayOffset)
-      })) : (self.boardState = data.boardState, self.evaluations = data.evaluations, self.rowIndex = data.rowIndex, self.solution = data.solution, self.dayOffset = getTime(self.today), self.letterEvaluations = filter(self.boardState, self.evaluations), self.gameStatus = data.gameStatus, self.lastCompletedTs = data.lastCompletedTs, self.hardMode = data.hardMode, self.gameStatus !== exitCode && (self.canInput = false), self.restoringFromLocalStorage = true), self;
+      })) : (self.boardState = data.boardState, self.evaluations = data.evaluations, self.rowIndex = data.rowIndex, self.solution = isTypeableWord(data.solution) ? data.solution : isDate(self.today), self.dayOffset = getTime(self.today), self.letterEvaluations = filter(self.boardState, self.evaluations), self.gameStatus = data.gameStatus, self.lastCompletedTs = data.lastCompletedTs, self.hardMode = data.hardMode, self.gameStatus !== exitCode && (self.canInput = false), self.restoringFromLocalStorage = true), self;
     }
     on(init, e);
     var request = makeRequest(init);
@@ -7820,17 +7912,23 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
           this.$board.appendChild(model);
         }
         this.$game.addEventListener("game-key-press", function(sender) {
+          // An open help/settings page or a stats dialog owns the screen; input
+          // must not silently change the board behind it.
+          if (self.shadowRoot.querySelector("game-page[open], game-modal[open]")) {
+            return;
+          }
           var s = sender.detail.key;
           if ("←" === s || "Backspace" === s) {
             self.removeLetter();
-          } else {
-            if ("↵" === s || "Enter" === s) {
-              self.submitGuess();
-            } else {
-              if (choices.includes(s.toLowerCase())) {
-                self.addLetter(s.toLowerCase());
-              }
-            }
+            return;
+          }
+          if ("↵" === s || "Enter" === s) {
+            self.submitGuess();
+            return;
+          }
+          var letter = normalizeLetter(s);
+          if (letter) {
+            self.addLetter(letter);
           }
         });
         this.$game.addEventListener("game-last-tile-revealed-in-row", function(event) {
@@ -7905,53 +8003,37 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
         // element instance.
         this._onResize = this.sizeBoard.bind(this);
         window.addEventListener("resize", this._onResize);
+        // Escape closes whichever overlay is open - the standard behaviour for
+        // dialogs and the only way to dismiss them without a mouse.
+        this._onKeyDown = function(event) {
+          if ("Escape" !== event.key) {
+            return;
+          }
+          var page = self.shadowRoot.querySelector("game-page[open]");
+          if (page) {
+            page.close();
+            return;
+          }
+          var modal = self.shadowRoot.querySelector("game-modal[open]");
+          if (modal) {
+            modal.close();
+          }
+        };
+        window.addEventListener("keydown", this._onKeyDown);
       }
     }, {
       key : "disconnectedCallback",
       value : function() {
         // <game-app> normally lives for the whole page lifetime, but release
-        // the window listener anyway so the element can be detached safely.
+        // the window listeners anyway so the element can be detached safely.
         if (this._onResize) {
           window.removeEventListener("resize", this._onResize);
           this._onResize = void 0;
         }
-      }
-    }, {
-      key : "debugTools",
-      /**
-       * Developer-only helpers: reveal / shake / bounce / toast / modal buttons
-       * rendered into an empty `#debug-tools` div.
-       *
-       * NOTE: nothing calls this method any more, so the buttons never appear.
-       * It is kept because it is handy while working on the animations - attach
-       * it manually from the console if you need it.
-       */
-      value : function() {
-        var i = this;
-        this.shadowRoot.getElementById("debug-tools").appendChild(form.content.cloneNode(true));
-        this.shadowRoot.getElementById("toast").addEventListener("click", function(a) {
-          i.addToast("hello world");
-        });
-        this.shadowRoot.getElementById("modal").addEventListener("click", function(a) {
-          var s = i.$game.querySelector("game-modal");
-          /** @type {string} */
-          s.textContent = "hello plz";
-          s.setAttribute("open", "");
-        });
-        this.shadowRoot.getElementById("reveal").addEventListener("click", function() {
-          i.evaluateRow();
-        });
-        this.shadowRoot.getElementById("shake").addEventListener("click", function() {
-          i.$board.querySelectorAll("game-row")[i.rowIndex].setAttribute("invalid", "");
-        });
-        this.shadowRoot.getElementById("bounce").addEventListener("click", function() {
-          var context = i.$board.querySelectorAll("game-row")[i.rowIndex - 1];
-          if ("" === context.getAttribute("win")) {
-            context.removeAttribute("win");
-          } else {
-            context.setAttribute("win", "");
-          }
-        });
+        if (this._onKeyDown) {
+          window.removeEventListener("keydown", this._onKeyDown);
+          this._onKeyDown = void 0;
+        }
       }
     }]), init;
   }(register(HTMLElement));
@@ -7959,7 +8041,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
   /** @type {!Element} */
   var tabs = document.createElement("template");
   /** @type {string} */
-  tabs.innerHTML = "\n  <style>\n    .overlay {\n      display: none;\n      position: absolute;\n      width: 100%;\n      height: 100%;\n      top: 0;\n      left: 0;\n      justify-content: center;\n      align-items: center;\n      background-color: var(--opacity-50);\n      z-index: ".concat(3E3, ';\n    }\n\n    :host([open]) .overlay {\n      display: flex;\n    }\n\n    .content {\n      position: relative;\n      border-radius: 8px;\n      border: 1px solid var(--color-tone-6);\n      background-color: var(--modal-content-bg);\n      color: var(--color-tone-1);\n      box-shadow: 0 4px 23px 0 rgba(0, 0, 0, 0.2);\n      width: 90%;\n      max-height: 90%;\n      overflow-y: auto;\n      animation: SlideIn 200ms;\n      max-width: var(--game-max-width);\n      padding: 16px;\n      box-sizing: border-box;\n    }\n\n    .content.closing {\n      animation: SlideOut 200ms;\n    }\n\n    .close-icon {\n      width: 24px;\n      height: 24px;\n      position: absolute;\n      top: 16px;\n      right: 16px;\n    }\n\n    game-icon {\n      position: fixed;\n      user-select: none;\n      cursor: pointer;\n    }\n\n    @keyframes SlideIn {\n      0% {\n        transform: translateY(30px);\n        opacity: 0;\n      }\n      100% {\n        transform: translateY(0px);\n        opacity: 1;\n      }\n    }\n    @keyframes SlideOut {\n      0% {\n        transform: translateY(0px);\n        opacity: 1;\n      }\n      90% {\n        opacity: 0;\n      }\n      100% {\n        opacity: 0;\n        transform: translateY(60px);\n      }\n    }\n  </style>\n  <div class="overlay">\n    <div class="content">\n      <slot></slot>\n      <div class="close-icon">\n        <game-icon icon="close"></game-icon>\n      </div>\n    </div>\n  </div>\n');
+  tabs.innerHTML = "\n  <style>\n    .overlay {\n      display: none;\n      position: absolute;\n      width: 100%;\n      height: 100%;\n      top: 0;\n      left: 0;\n      justify-content: center;\n      align-items: center;\n      background-color: var(--opacity-50);\n      z-index: ".concat(3E3, ';\n    }\n\n    :host([open]) .overlay {\n      display: flex;\n    }\n\n    .content {\n      position: relative;\n      border-radius: 8px;\n      border: 1px solid var(--color-tone-6);\n      background-color: var(--modal-content-bg);\n      color: var(--color-tone-1);\n      box-shadow: 0 4px 23px 0 rgba(0, 0, 0, 0.2);\n      width: 90%;\n      max-height: 90%;\n      overflow-y: auto;\n      animation: SlideIn 200ms;\n      max-width: var(--game-max-width);\n      padding: 16px;\n      box-sizing: border-box;\n    }\n\n    .content.closing {\n      animation: SlideOut 200ms;\n    }\n\n    button.close {\n      position: absolute;\n      top: 16px;\n      right: 16px;\n      width: 24px;\n      height: 24px;\n      padding: 0;\n      border: 0;\n      background: none;\n      color: inherit;\n      cursor: pointer;\n    }\n\n    button.close:focus-visible {\n      outline: 2px solid var(--color-tone-1);\n      outline-offset: 2px;\n    }\n\n    button.close game-icon {\n      display: block;\n    }\n\n    @keyframes SlideIn {\n      0% {\n        transform: translateY(30px);\n        opacity: 0;\n      }\n      100% {\n        transform: translateY(0px);\n        opacity: 1;\n      }\n    }\n    @keyframes SlideOut {\n      0% {\n        transform: translateY(0px);\n        opacity: 1;\n      }\n      90% {\n        opacity: 0;\n      }\n      100% {\n        opacity: 0;\n        transform: translateY(60px);\n      }\n    }\n  </style>\n  <div class="overlay">\n    <div class="content" role="dialog" aria-modal="true">\n      <slot></slot>\n      <button class="close" type="button" aria-label="Bağla">\n        <game-icon icon="close"></game-icon>\n      </button>\n    </div>\n  </div>\n');
   /* ------------------------------------------------------------------------ *
    * <game-modal> - CENTERED OVERLAY (stats, help on first visit)
    * ------------------------------------------------------------------------ *
@@ -7980,20 +8062,45 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
     on(update, e);
     var api = makeRequest(update);
     return trigger(update, [{
+      key : "close",
+      value : function() {
+        var content = this.shadowRoot.querySelector(".content");
+        if (content) {
+          content.classList.add("closing");
+        }
+      }
+    }, {
       key : "connectedCallback",
       value : function() {
         var menu = this;
         this.shadowRoot.appendChild(tabs.content.cloneNode(true));
         this.addEventListener("click", function(a) {
-          menu.shadowRoot.querySelector(".content").classList.add("closing");
+          menu.close();
         });
         this.shadowRoot.addEventListener("animationend", function(css) {
           if ("SlideOut" === css.animationName) {
             menu.shadowRoot.querySelector(".content").classList.remove("closing");
-            menu.removeChild(menu.firstChild);
+            if (menu.firstChild) {
+              menu.removeChild(menu.firstChild);
+            }
             menu.removeAttribute("open");
           }
         });
+      }
+    }, {
+      key : "attributeChangedCallback",
+      value : function(name, previous, value) {
+        if ("open" === name && null !== value) {
+          var closeButton = this.shadowRoot.querySelector("button.close");
+          if (closeButton) {
+            closeButton.focus();
+          }
+        }
+      }
+    }], [{
+      key : "observedAttributes",
+      get : function() {
+        return ["open"];
       }
     }]), update;
   }(register(HTMLElement));
@@ -8001,14 +8108,14 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
   /** @type {!Element} */
   var fragment = document.createElement("template");
   /** @type {string} */
-  fragment.innerHTML = "\n  <style>\n  :host {\n    height: var(--keyboard-height);\n  }\n  #keyboard {\n    margin: 0 8px;\n    user-select: none;\n  }\n  \n  .row {\n    display: flex;\n    width: 100%;\n    margin: 0 auto 8px;\n    /* https://stackoverflow.com/questions/46167604/ios-html-disable-double-tap-to-zoom */\n    touch-action: manipulation;\n  }\n  \n  button {\n    font-family: inherit;\n    font-weight: bold;\n    border: 0;\n    padding: 0;\n    margin: 0 6px 0 0;\n    height: 58px;\n    border-radius: 4px;\n    cursor: pointer;\n    user-select: none;\n    background-color: var(--key-bg);\n    color: var(--key-text-color);\n    flex: 1;\n    display: flex;\n    justify-content: center;\n    align-items: center;\n    text-transform: uppercase;\n    -webkit-tap-highlight-color: rgba(0,0,0,0.3);\n  }\n\n  button:focus {\n    outline: none;\n  }\n\n  button.fade {\n    transition: background-color 0.1s ease, color 0.1s ease;\n  }\n  \n  button:last-of-type {\n    margin: 0;\n  }\n  \n  .half {\n    flex: 0.5;\n  }\n  \n  .one {\n    flex: 1;\n  }\n\n  .one-and-a-half {\n    flex: 1.5;\n    font-size: 12px;\n  }\n  \n  .two {\n    flex: 2;\n  }\n\n  button[data-state='correct'] {\n    background-color: var(--key-bg-correct);\n    color: var(--key-evaluated-text-color);\n  }\n\n  button[data-state='present'] {\n    background-color: var(--key-bg-present);\n    color: var(--key-evaluated-text-color);\n  }\n\n  button[data-state='absent'] {\n    background-color: var(--key-bg-absent);\n    color: var(--key-evaluated-text-color);\n  }\n\n  </style>\n  <div id=\"keyboard\"></div>\n";
+  fragment.innerHTML = "\n  <style>\n  :host {\n    height: var(--keyboard-height);\n  }\n  #keyboard {\n    margin: 0 8px;\n    user-select: none;\n  }\n  \n  .row {\n    display: flex;\n    width: 100%;\n    gap: 6px;\n    margin: 0 auto 8px;\n    /* https://stackoverflow.com/questions/46167604/ios-html-disable-double-tap-to-zoom */\n    touch-action: manipulation;\n  }\n  \n  button {\n    font-family: inherit;\n    font-weight: bold;\n    border: 0;\n    padding: 0;\n    margin: 0;\n    height: 58px;\n    border-radius: 4px;\n    cursor: pointer;\n    user-select: none;\n    background-color: var(--key-bg);\n    color: var(--key-text-color);\n    flex: 1;\n    display: flex;\n    justify-content: center;\n    align-items: center;\n    text-transform: uppercase;\n    -webkit-tap-highlight-color: rgba(0,0,0,0.3);\n  }\n\n  button:focus-visible {\n    outline: 2px solid var(--color-tone-1);\n    outline-offset: 2px;\n  }\n\n  button.fade {\n    transition: background-color 0.1s ease, color 0.1s ease;\n  }\n  \n  .one-and-a-half {\n    flex: 1.5;\n    font-size: 12px;\n  }\n  \n  button[data-state='correct'] {\n    background-color: var(--key-bg-correct);\n    color: var(--key-evaluated-text-color);\n  }\n\n  button[data-state='present'] {\n    background-color: var(--key-bg-present);\n    color: var(--key-evaluated-text-color);\n  }\n\n  button[data-state='absent'] {\n    background-color: var(--key-bg-absent);\n    color: var(--key-evaluated-text-color);\n  }\n\n  </style>\n  <div id=\"keyboard\" role=\"group\" aria-label=\"Klaviatura\"></div>\n";
   /** @type {!Element} */
   var templateNode = document.createElement("template");
   /** @type {string} */
-  templateNode.innerHTML = "\n  <button>key</button>\n";
+  templateNode.innerHTML = "\n  <button type=\"button\">key</button>\n";
   /**
    * Layout of the on-screen keyboard: 12 / 11 / 9 keys plus the two wide
-   * special keys "↵" (enter) and "←" (backspace).
+   * special keys "↵" (enter, right) and "←" (backspace, left).
    *
    * These 32 letters are exactly the Azerbaijani alphabet and must match the
    * `choices` string - that string is what decides which characters a player is
@@ -8018,7 +8125,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
    * letters in Azerbaijani and both are present.
    */
   /** @type {!Array} */ 
-  var pipelets = [["q", "ü", "e", "r", "t", "y", "u", "i", "o", "p", "ö", "ğ"], ["a", "s", "d", "f", "g", "h", "j", "k", "l", "ı", "ə"], ["↵", "z", "x", "c", "v", "b", "n", "m", "ç", "ş", "←"]];
+  var pipelets = [["q", "ü", "e", "r", "t", "y", "u", "i", "o", "p", "ö", "ğ"], ["a", "s", "d", "f", "g", "h", "j", "k", "l", "ı", "ə"], ["←", "z", "x", "c", "v", "b", "n", "m", "ç", "ş", "↵"]];
   /* ------------------------------------------------------------------------ *
    * <game-keyboard> - ON-SCREEN KEYBOARD
    * ------------------------------------------------------------------------ *
@@ -8073,20 +8180,31 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
             base.dispatchKeyPressEvent(el.dataset.key);
           }
         });
-        window.addEventListener("keydown", function(event) {
-          if (true !== event.repeat) {
-            var s = event.key;
-            /** @type {boolean} */
-            var meta = event.metaKey;
-            /** @type {boolean} */
-            var ctrlPressed = event.ctrlKey;
-            if (!(meta || ctrlPressed)) {
-              if (choices.includes(s.toLowerCase()) || "Backspace" === s || "Enter" === s) {
-                base.dispatchKeyPressEvent(s);
-              }
-            }
+        this._onKeyDown = function(event) {
+          if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) {
+            return;
           }
-        });
+          var origin = event.composedPath ? event.composedPath()[0] : event.target;
+          var control = origin && origin.closest ? origin.closest("button, a, input, textarea, select, [contenteditable]") : null;
+          // Let Enter activate a focused header button or link.  Only the
+          // on-screen keys and the page background belong to the game.
+          if (control && !control.closest("#keyboard")) {
+            return;
+          }
+          var key = event.key;
+          if ("Backspace" === key || "Enter" === key) {
+            // Stop the browser from navigating back on Backspace (legacy
+            // behaviour) or submitting twice when a game key has focus.
+            event.preventDefault();
+            base.dispatchKeyPressEvent(key);
+            return;
+          }
+          var letter = normalizeLetter(key);
+          if (letter) {
+            base.dispatchKeyPressEvent(letter);
+          }
+        };
+        window.addEventListener("keydown", this._onKeyDown);
         this.$keyboard.addEventListener("transitionend", function(event) {
           var el = event.target.closest("button");
           if (el && base.$keyboard.contains(el)) {
@@ -8143,11 +8261,24 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
         this._render();
       }
     }, {
+      key : "disconnectedCallback",
+      value : function() {
+        // The keydown listener lives on `window`, so it must be released when
+        // the keyboard is detached or every instance would add another one.
+        if (this._onKeyDown) {
+          window.removeEventListener("keydown", this._onKeyDown);
+          this._onKeyDown = void 0;
+        }
+      }
+    }, {
       key : "_render",
       value : function() {
         var i;
         for (i in this._letterEvaluations) {
           var objectDiv = this.$keyboard.querySelector('[data-key="'.concat(i, '"]'));
+          if (!objectDiv) {
+            continue;
+          }
           objectDiv.dataset.state = this._letterEvaluations[i];
           objectDiv.classList.add("fade");
         }
@@ -8158,24 +8289,15 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
   // NOTE: the [clipboard-polyfill] warning shim that used to sit here has been
   // removed.  It built a function with .bind() and immediately threw the result
   // away, so it never ran - the real clipboard writing happens in render().
-  var dom;
-  var list;
-  var app;
-  var comp;
+  // Only `writeText` is actually used (as `renderMachines` in render()).  The
+  // other clipboard methods were bound and the bound copy was immediately
+  // thrown away, so those calls did nothing.
   /** @type {(Navigator|undefined)} */
   var target = "undefined" == typeof navigator ? void 0 : navigator;
   var clipboard = null == target ? void 0 : target.clipboard;
-  if (!(null === (dom = null == clipboard ? void 0 : clipboard.read) || void 0 === dom)) {
-    dom.bind(clipboard);
-  }
-  if (!(null === (list = null == clipboard ? void 0 : clipboard.readText) || void 0 === list)) {
-    list.bind(clipboard);
-  }
-  var renderMachines = (null === (app = null == clipboard ? void 0 : clipboard.write) || void 0 === app || app.bind(clipboard), null === (comp = null == clipboard ? void 0 : clipboard.writeText) || void 0 === comp ? void 0 : comp.bind(clipboard));
+  var renderMachines = null == clipboard || !clipboard.writeText ? void 0 : clipboard.writeText.bind(clipboard);
   /** @type {(Window|undefined)} */
-  var _a = "undefined" == typeof window ? void 0 : window;
-  /** @type {(Window|undefined)} */
-  var state = (null == _a || _a.ClipboardItem, _a);
+  var state = "undefined" == typeof window ? void 0 : window;
   /**
    * @return {undefined}
    */
@@ -8186,7 +8308,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
   /** @type {!Element} */
   var $template = document.createElement("template");
   /** @type {string} */
-  $template.innerHTML = '\n  <style>\n    .container {\n      display: flex;\n      flex-direction: column;\n      align-items: center;\n      justify-content: center;\n      padding: 16px 0; \n    }\n    h1 {\n      font-weight: 700;\n      font-size: 16px;\n      letter-spacing: 0.5px;\n      text-transform: uppercase;\n      text-align: center;\n      margin-bottom: 10px;\n    }\n  \n    #statistics {\n      display: flex;\n      margin-bottom: \n    }\n\n    .statistic-container {\n      flex: 1;\n    }\n\n    .statistic-container .statistic {\n      font-size: 36px;\n      font-weight: 400;\n      display: flex;\n      align-items: center;\n      justify-content: center;\n      text-align: center;\n      letter-spacing: 0.05em;\n      font-variant-numeric: proportional-nums;\n    }\n\n    .statistic.timer {\n      font-variant-numeric: initial;\n    }\n\n    .statistic-container .label {\n      font-size: 12px;\n      display: flex;\n      align-items: center;\n      justify-content: center;\n      text-align: center;\n    }\n\n    #guess-distribution {\n      width: 80%;\n    }\n\n    .graph-container {\n      width: 100%;\n      height: 20px;\n      display: flex;\n      align-items: center;\n      padding-bottom: 4px;\n      font-size: 14px;\n      line-height: 20px;\n    }\n\n    .graph-container .graph {\n      width: 100%;\n      height: 100%;\n      padding-left: 4px;\n    }\n\n    .graph-container .graph .graph-bar {\n      height: 100%;\n      /* Assume no wins */\n      width: 0%;\n      position: relative;\n      background-color: var(--color-absent);\n      display: flex;\n      justify-content: center;\n    }\n\n    .graph-container .graph .graph-bar.highlight {\n      background-color: var(--color-correct);\n    }\n\n    .graph-container .graph .graph-bar.align-right {\n      justify-content: flex-end;\n      padding-right: 8px;\n    }\n\n    .graph-container .graph .num-guesses {\n      font-weight: bold;\n      color: var(--tile-text-color);\n    }\n\n    #statistics,\n    #guess-distribution {\n      padding-bottom: 10px;\n    }\n\n    .footer {\n      display: flex;\n      width: 100%;\n    }\n\n    .countdown {\n      border-right: 1px solid var(--color-tone-1);\n      padding-right: 12px;\n      width: 50%;\n    }\n\n    .share {\n      display: flex;\n      justify-content: center;\n      align-items: center;\n      padding-left: 12px;\n      width: 50%;\n    }\n\n    .no-data {\n      text-align: center;\n    }\n\n    button#share-button {\n      background-color: var(--key-bg-correct);\n      color: var(--key-evaluated-text-color);\n      font-family: inherit;\n      font-weight: bold;\n      border-radius: 4px;\n      cursor: pointer;\n      border: none;\n      user-select: none;\n      display: flex;\n      justify-content: center;\n      align-items: center;\n      text-transform: uppercase;\n      -webkit-tap-highlight-color: rgba(0,0,0,0.3);\n      width: 80%;\n      font-size: 12px;\n      height: 52px;\n      -webkit-filter: brightness(100%);\n    }\n    button#share-button:hover {\n      opacity: 0.9;\n    }\n    button#share-button game-icon {\n      width: 24px;\n      height: 24px;\n      padding-left: 8px;\n    }\n  </style>\n\n  <div class="container">\n    <h1>Statistika</h1>\n    <div id="statistics"></div>\n    <h1>Oyun tarixi</h1>\n    <div id="guess-distribution"></div>\n    <div class="footer"></div>\n  </div>\n';
+  $template.innerHTML = '\n  <style>\n    .container {\n      display: flex;\n      flex-direction: column;\n      align-items: center;\n      justify-content: center;\n      padding: 16px 0; \n    }\n    h1 {\n      font-weight: 700;\n      font-size: 16px;\n      letter-spacing: 0.5px;\n      text-transform: uppercase;\n      text-align: center;\n      margin-bottom: 10px;\n    }\n  \n    #statistics {\n      display: flex;\n      margin-bottom: 10px;\n    }\n\n    .statistic-container {\n      flex: 1;\n    }\n\n    .statistic-container .statistic {\n      font-size: 36px;\n      font-weight: 400;\n      display: flex;\n      align-items: center;\n      justify-content: center;\n      text-align: center;\n      letter-spacing: 0.05em;\n      font-variant-numeric: proportional-nums;\n    }\n\n    .statistic.timer {\n      font-variant-numeric: initial;\n    }\n\n    .statistic-container .label {\n      font-size: 12px;\n      display: flex;\n      align-items: center;\n      justify-content: center;\n      text-align: center;\n    }\n\n    #guess-distribution {\n      width: 80%;\n    }\n\n    .graph-container {\n      width: 100%;\n      height: 20px;\n      display: flex;\n      align-items: center;\n      padding-bottom: 4px;\n      font-size: 14px;\n      line-height: 20px;\n    }\n\n    .graph-container .graph {\n      width: 100%;\n      height: 100%;\n      padding-left: 4px;\n    }\n\n    .graph-container .graph .graph-bar {\n      height: 100%;\n      /* Assume no wins */\n      width: 0%;\n      position: relative;\n      background-color: var(--color-absent);\n      display: flex;\n      justify-content: center;\n    }\n\n    .graph-container .graph .graph-bar.highlight {\n      background-color: var(--color-correct);\n    }\n\n    .graph-container .graph .graph-bar.align-right {\n      justify-content: flex-end;\n      padding-right: 8px;\n    }\n\n    .graph-container .graph .num-guesses {\n      font-weight: bold;\n      color: var(--tile-text-color);\n    }\n\n    #statistics,\n    #guess-distribution {\n      padding-bottom: 10px;\n    }\n\n    .footer {\n      display: flex;\n      width: 100%;\n    }\n\n    .countdown {\n      border-right: 1px solid var(--color-tone-1);\n      padding-right: 12px;\n      width: 50%;\n    }\n\n    .share {\n      display: flex;\n      justify-content: center;\n      align-items: center;\n      padding-left: 12px;\n      width: 50%;\n    }\n\n    .no-data {\n      text-align: center;\n    }\n\n    button#share-button {\n      background-color: var(--key-bg-correct);\n      color: var(--key-evaluated-text-color);\n      font-family: inherit;\n      font-weight: bold;\n      border-radius: 4px;\n      cursor: pointer;\n      border: none;\n      user-select: none;\n      display: flex;\n      justify-content: center;\n      align-items: center;\n      text-transform: uppercase;\n      -webkit-tap-highlight-color: rgba(0,0,0,0.3);\n      width: 80%;\n      font-size: 12px;\n      height: 52px;\n      -webkit-filter: brightness(100%);\n    }\n    button#share-button:hover {\n      opacity: 0.9;\n    }\n    button#share-button game-icon {\n      width: 24px;\n      height: 24px;\n      padding-left: 8px;\n    }\n  </style>\n\n  <div class="container">\n    <h1>Statistika</h1>\n    <div id="statistics"></div>\n    <h1>Oyun tarixi</h1>\n    <div id="guess-distribution"></div>\n    <div class="footer"></div>\n  </div>\n';
   /** @type {!Element} */
   var tpl = document.createElement("template");
   /** @type {string} */
@@ -8306,9 +8428,9 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
               /** @type {boolean} */
               var active = data.isWin;
               /** @type {*} */
-              var element = JSON.parse(window.localStorage.getItem(shop_id));
+              var element = parseJSON(storageGet(shop_id), null);
               /** @type {*} */
-              var i = JSON.parse(window.localStorage.getItem(STORE_ID));
+              var i = parseJSON(storageGet(STORE_ID), null);
               /** @type {string} */
               var level = "Wordle Azərbaycan dilində ".concat(datas);
               /** @type {string} */
@@ -8347,7 +8469,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
                   url = url + "\n";
                 }
               }), {
-                text : "".concat(level, "\n\n").concat(url.trimEnd()).concat("\n\n#WordleAZ \n\n").concat("http://wordleaz.synetrix.in/")
+                text : "".concat(level, "\n\n").concat(url.trimEnd()).concat("\n\n#WordleAZ \n\n").concat("https://wordleaz.synetrix.in/")
               };
             }({
               evaluations : self.gameApp.evaluations,
@@ -8453,7 +8575,7 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
   /** @type {!Element} */
   var template = document.createElement("template");
   /** @type {string} */
-  template.innerHTML = "\n  <style>\n    .overlay {\n      display: none;\n      position: absolute;\n      width: 100%;\n      height: 100%;\n      top: 0;\n      left: 0;\n      justify-content: center;\n      background-color: var(--color-background);\n      animation: SlideIn 100ms linear;\n      z-index: ".concat(2E3, ';\n    }\n\n    :host([open]) .overlay {\n      display: flex;\n    }\n\n    .content {\n      position: relative;\n      color: var(--color-tone-1);\n      padding: 0 32px;\n      max-width: var(--game-max-width);\n      width: 100%;\n      overflow-y: auto;\n      height: 100%;\n      display: flex;\n      flex-direction: column;\n    }\n\n    .content-container {\n      height: 100%;\n    }\n\n    .overlay.closing {\n      animation: SlideOut 150ms linear;\n    }\n\n    header {\n      display: flex;\n      justify-content: center;\n      align-items: center;\n      position: relative;\n    }\n\n    h1 {\n      font-weight: 700;\n      font-size: 16px;\n      letter-spacing: 0.5px;\n      text-transform: uppercase;\n      text-align: center;\n      margin-bottom: 10px;\n    }\n\n    game-icon {\n      position: absolute;\n      right: 0;\n      user-select: none;\n      cursor: pointer;\n    }\n\n    @media only screen and (min-device-width : 320px) and (max-device-width : 480px) {\n      .content {\n        max-width: 100%;\n        padding: 0;\n      }\n      game-icon {\n        padding: 0 16px;\n      }\n    }\n\n    @keyframes SlideIn {\n      0% {\n        transform: translateY(30px);\n        opacity: 0;\n      }\n      100% {\n        transform: translateY(0px);\n        opacity: 1;\n      }\n    }\n    @keyframes SlideOut {\n      0% {\n        transform: translateY(0px);\n        opacity: 1;\n      }\n      90% {\n        opacity: 0;\n      }\n      100% {\n        opacity: 0;\n        transform: translateY(60px);\n      }\n    }\n  </style>\n  <div class="overlay">\n    <div class="content">\n      <header>\n        <h1><slot></slot></h1>\n        <game-icon icon="close"></game-icon>\n      </header>\n      <div class="content-container">\n        <slot name="content"></slot>\n      </div>\n    </div>\n  </div>\n');
+  template.innerHTML = "\n  <style>\n    .overlay {\n      display: none;\n      position: absolute;\n      width: 100%;\n      height: 100%;\n      top: 0;\n      left: 0;\n      justify-content: center;\n      background-color: var(--color-background);\n      animation: SlideIn 100ms linear;\n      z-index: ".concat(2E3, ';\n    }\n\n    :host([open]) .overlay {\n      display: flex;\n    }\n\n    .content {\n      position: relative;\n      color: var(--color-tone-1);\n      padding: 0 32px;\n      max-width: var(--game-max-width);\n      width: 100%;\n      overflow-y: auto;\n      height: 100%;\n      display: flex;\n      flex-direction: column;\n    }\n\n    .content-container {\n      height: 100%;\n    }\n\n    .overlay.closing {\n      animation: SlideOut 150ms linear;\n    }\n\n    header {\n      display: flex;\n      justify-content: center;\n      align-items: center;\n      position: relative;\n    }\n\n    h1 {\n      font-weight: 700;\n      font-size: 16px;\n      letter-spacing: 0.5px;\n      text-transform: uppercase;\n      text-align: center;\n      margin-bottom: 10px;\n    }\n\n    button.close {\n      position: absolute;\n      right: 0;\n      top: 50%;\n      transform: translateY(-50%);\n      width: 24px;\n      height: 24px;\n      padding: 0;\n      border: 0;\n      background: none;\n      color: inherit;\n      cursor: pointer;\n      display: flex;\n      align-items: center;\n      justify-content: center;\n    }\n\n    button.close:focus-visible {\n      outline: 2px solid var(--color-tone-1);\n      outline-offset: 2px;\n    }\n\n    button.close game-icon {\n      display: block;\n    }\n\n    @media only screen and (min-device-width : 320px) and (max-device-width : 480px) {\n      .content {\n        max-width: 100%;\n        padding: 0;\n      }\n      button.close {\n        padding: 0 16px;\n      }\n    }\n\n    @keyframes SlideIn {\n      0% {\n        transform: translateY(30px);\n        opacity: 0;\n      }\n      100% {\n        transform: translateY(0px);\n        opacity: 1;\n      }\n    }\n    @keyframes SlideOut {\n      0% {\n        transform: translateY(0px);\n        opacity: 1;\n      }\n      90% {\n        opacity: 0;\n      }\n      100% {\n        opacity: 0;\n        transform: translateY(60px);\n      }\n    }\n  </style>\n  <div class="overlay">\n    <div class="content" role="dialog" aria-modal="true">\n      <header>\n        <h1><slot></slot></h1>\n        <button class="close" type="button" aria-label="Bağla">\n          <game-icon icon="close"></game-icon>\n        </button>\n      </header>\n      <div class="content-container">\n        <slot name="content"></slot>\n      </div>\n    </div>\n  </div>\n');
   /* ------------------------------------------------------------------------ *
    * <game-page> - FULL-SCREEN PAGE OVERLAY
    * ------------------------------------------------------------------------ *
@@ -8474,12 +8596,20 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
     on(update, e);
     var api = makeRequest(update);
     return trigger(update, [{
+      key : "close",
+      value : function() {
+        var overlay = this.shadowRoot.querySelector(".overlay");
+        if (overlay) {
+          overlay.classList.add("closing");
+        }
+      }
+    }, {
       key : "connectedCallback",
       value : function() {
         var menu = this;
         this.shadowRoot.appendChild(template.content.cloneNode(true));
-        this.shadowRoot.querySelector("game-icon").addEventListener("click", function(a) {
-          menu.shadowRoot.querySelector(".overlay").classList.add("closing");
+        this.shadowRoot.querySelector("button.close").addEventListener("click", function(a) {
+          menu.close();
         });
         this.shadowRoot.addEventListener("animationend", function(css) {
           if ("SlideOut" === css.animationName) {
@@ -8490,6 +8620,21 @@ this.wordle = this.wordle || {}, this.wordle.bundle = function(exports) {
             menu.removeAttribute("open");
           }
         });
+      }
+    }, {
+      key : "attributeChangedCallback",
+      value : function(name, previous, value) {
+        if ("open" === name && null !== value) {
+          var closeButton = this.shadowRoot.querySelector("button.close");
+          if (closeButton) {
+            closeButton.focus();
+          }
+        }
+      }
+    }], [{
+      key : "observedAttributes",
+      get : function() {
+        return ["open"];
       }
     }]), update;
   }(register(HTMLElement));

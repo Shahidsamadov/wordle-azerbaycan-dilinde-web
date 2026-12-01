@@ -153,11 +153,21 @@
       }
       body {
         height: 100%;
+        height: 100dvh;
         background-color: var(--color-background);
         margin: 0;
         padding: 0;
+        /* Keep the on-screen keyboard above the iOS home indicator. */
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        box-sizing: border-box;
         /* Prevent scrollbar appearing on page transition */
         overflow-y: hidden;
+      }
+      /* Visible keyboard focus everywhere (custom elements style their own
+         shadow DOM, this covers the consent bar and any light-DOM links). */
+      :focus-visible {
+        outline: 2px solid var(--color-tone-1);
+        outline-offset: 2px;
       }
 
       /* ---- Analytics consent bar --------------------------------------
