@@ -61,5 +61,13 @@
     "orientation": "portrait",
     "background_color": "#ffffff",
     "theme_color": "#6aaa64",
-    "categories": ["games", "entertainment"]
+    "categories": ["games", "entertainment"],
+    "related_applications": [
+      {
+        "platform": "play",
+        "id": "com.synetrix.sozaz",
+        "url": "https://play.google.com/store/apps/details?id=com.synetrix.sozaz"
+      }
+    ],
+    "prefer_related_applications": false
 }

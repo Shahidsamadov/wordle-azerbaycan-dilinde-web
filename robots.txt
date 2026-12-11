@@ -1,0 +1,18 @@
+# https://wordleaz.synetrix.in/robots.txt
+#
+# The game is a single page; everything a crawler needs is reachable from /.
+# Developer-only material is kept out of the index so it does not compete with
+# the game page itself.
+
+User-agent: *
+Allow: /
+
+# Not part of the website: Python tooling, the virtualenv and the raw word
+# lists (the game embeds the words it uses in main.js).
+Disallow: /tools/
+Disallow: /.venv/
+Disallow: /__pycache__/
+Disallow: /wordbase/
+Disallow: /assets/
+
+Sitemap: https://wordleaz.synetrix.in/sitemap.xml

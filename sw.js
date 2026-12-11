@@ -23,7 +23,7 @@
 'use strict';
 
 /** Bump this whenever the app shell changes. */
-const CACHE_VERSION = 'wordleaz-v2';
+const CACHE_VERSION = 'wordleaz-v3';
 
 /** Files that make the game work with no network at all. */
 const APP_SHELL = [

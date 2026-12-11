@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset
+  xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+  xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+  xmlns:xhtml="http://www.w3.org/1999/xhtml"
+>
+  <!--
+    The whole game lives at /, so the sitemap has exactly one URL.
+    Update <lastmod> whenever the page's content or structured data changes
+    materially (Google ignores <priority> and <changefreq>).
+  -->
+  <url>
+    <loc>https://wordleaz.synetrix.in/</loc>
+    <lastmod>2026-12-11</lastmod>
+    <xhtml:link rel="alternate" hreflang="az" href="https://wordleaz.synetrix.in/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://wordleaz.synetrix.in/" />
+    <image:image>
+      <image:loc>https://wordleaz.synetrix.in/images/wordleaz_1200x630.png</image:loc>
+      <image:title>WordleAZ — Wordle Azərbaycan dilində</image:title>
+      <image:caption>Wordle Azərbaycan dilində: gündəlik 5 hərfli söz oyunu.</image:caption>
+    </image:image>
+  </url>
+</urlset>

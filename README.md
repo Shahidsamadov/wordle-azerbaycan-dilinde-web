@@ -2,6 +2,8 @@
 
 **Play it:** https://wordleaz.synetrix.in/
 
+**Android app:** https://play.google.com/store/apps/details?id=com.synetrix.sozaz
+
 A daily five-letter word game in Azerbaijani, based on Wordle.
 
 Original game by **Josh Wardle** — play the English original at
@@ -50,11 +52,13 @@ in the browser (`localStorage`) — there is no account and no server.
 ## Project structure
 
 ```
-index.html    page shell: meta tags, global CSS, consent bar, service worker registration
+index.html    page shell: meta tags, structured data, global CSS, consent bar, about/footer
 main.js       the whole game (see the header comment inside the file)
 consent.js    Google Analytics consent bar
 sw.js         service worker: offline play + installability
-manifest.json PWA manifest (icons, colours, start URL)
+manifest.json PWA manifest (icons, colours, start URL, Play Store relation)
+robots.txt    crawler rules + sitemap location
+sitemap.xml   XML sitemap (one URL, with the social preview image)
 tools/        developer scripts (word lists, icons) - Python, not shipped
 wordbase/     the word base, as one word per line text files
 images/       icons and social preview image
@@ -167,6 +171,41 @@ safe zone).
 
 ---
 
+## SEO
+
+The page follows Google's [SEO Starter Guide](https://developers.google.com/search/docs/fundamentals/seo-starter-guide)
+and [software app structured data](https://developers.google.com/search/docs/appearance/structured-data/software-app)
+guidance. Everything is static markup — no build step, no hidden text, no
+fabricated ratings.
+
+| What | Where | Notes |
+| --- | --- | --- |
+| Title + meta description | `index.html` `<head>` | Targets “wordle azerbaycan / aze / azerbaycanca / az”, kept under the usual SERP limits. |
+| Canonical + `hreflang` | `index.html` | One Azerbaijani URL; `x-default` points to it. |
+| Robots hints | `index.html` | `index, follow, max-image-preview:large`. |
+| Open Graph / Twitter | `index.html` | Absolute image URLs; `og:image:alt` and `twitter:image:alt` included. |
+| Structured data | `index.html` | JSON-LD `@graph`: `WebSite`, `Organization`, `VideoGame` + `WebApplication`, and `VideoGame` + `MobileApplication` for the Android app. |
+| Visible page text | `index.html` footer | Real `<h2>`/`<h3>` content and the Play Store link, available without executing the shadow-DOM game. |
+| Crawl rules | `robots.txt` | Allows the page, blocks `tools/`, `wordbase/`, `assets/` and the virtualenv. |
+| Sitemap | `sitemap.xml` | One URL, image entry, `lastmod`. |
+| PWA ↔ Play Store | `manifest.json` | `related_applications` points at `com.synetrix.sozaz`; `prefer_related_applications` is `false` so the web app stays the default. |
+
+Maintenance:
+
+- When the page content or structured data changes materially, update
+  `<lastmod>` in `sitemap.xml`.
+- Do **not** add `aggregateRating` or `review` to the JSON-LD until there are
+  genuine ratings: fabricated ratings violate Google's review-snippet
+  guidelines. Once real Play Store ratings exist, they can be added to the
+  `MobileApplication` node.
+- Validate after changes with the
+  [Rich Results Test](https://search.google.com/test/rich-results) and the
+  [URL Inspection tool](https://support.google.com/webmasters/answer/9012289).
+- The Play Store URL appears in three places and must stay in sync:
+  `index.html` (footer link + JSON-LD), `manifest.json` and this README.
+
+---
+
 ## Privacy and analytics
 
 The site uses Google Analytics 4 with Consent Mode v2, configured in
@@ -191,7 +230,10 @@ All game data (progress, statistics, theme, hard mode) stays on the device in
 
 1. Run `python tools/validate_wordlists.py` — it must print *All checks passed*.
 2. If the app shell changed, bump `CACHE_VERSION` in `sw.js`.
-3. Upload the files. No compilation needed.
+3. If the page content or structured data changed, update `<lastmod>` in `sitemap.xml`.
+4. Upload the files (including `robots.txt` and `sitemap.xml`). No compilation needed.
+5. In Search Console, submit `https://wordleaz.synetrix.in/sitemap.xml` once; after
+   that Google re-reads it through `robots.txt`.
 
 Static hosting (Netlify, Vercel, GitHub Pages, any web server) works as is. The
 manifest uses relative paths (`"start_url": "./"`), so the game can be served
@@ -213,6 +255,10 @@ There is no automated test suite for the UI; a change is verified like this:
 5. Toggle *Çətin variant* in the settings and confirm an ignored hint is
    rejected.
 6. Toggle *Qaranlıq mod* and *Kontrast rənglər* and confirm the palette changes.
+7. Scroll below the game and confirm the about section and the Google Play link
+   are visible.
+8. Validate `index.html` structured data with the Rich Results Test; it must
+   report no errors (warnings about missing ratings are expected and intentional).
 
 ---
 

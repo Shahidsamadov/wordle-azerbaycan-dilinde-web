@@ -29,32 +29,58 @@
     -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-    <title>Wordle🇦🇿 Azərbaycan dilində</title>
-    <meta name="description" content="Wordle Azərbaycan dilində - 6 cəhddə gizli sözü tapın. Hər gün yeni bir söz!"/>
+    <!--
+      Title and description target the phrases people actually search for:
+      "wordle azerbaycan", "wordle aze", "wordle azerbaycanca", "wordle az".
+      The title stays under ~60 characters so Google does not truncate it.
+    -->
+    <title>Wordle Azərbaycan dilində — gündəlik söz oyunu | WordleAZ</title>
+    <meta
+      name="description"
+      content="Wordle Azərbaycan dilində (Wordle AZ): 5 hərfli gizli sözü 6 cəhddə tapın. Hər gün yeni söz, statistika və nəticəni paylaşma. Android tətbiqi də mövcuddur."
+    />
 
     <!-- Canonical URL -->
     <link rel="canonical" href="https://wordleaz.synetrix.in/" />
+    <!-- The site only exists in Azerbaijani; x-default points at the same URL. -->
+    <link rel="alternate" hreflang="az" href="https://wordleaz.synetrix.in/" />
+    <link rel="alternate" hreflang="x-default" href="https://wordleaz.synetrix.in/" />
+
+    <!--
+      Indexing hints: allow full-size image previews in Search results and keep
+      the page indexable and followable.
+    -->
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="googlebot" content="index, follow, max-image-preview:large" />
+    <meta name="application-name" content="WordleAZ" />
 
     <!-- Open Graph (Facebook, Telegram, WhatsApp, ...) -->
     <meta property="og:url" content="https://wordleaz.synetrix.in/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Wordle🇦🇿 Azərbaycan dilində" />
     <meta property="og:locale" content="az_AZ" />
-    <meta property="og:title" content="Wordle Azərbaycan dilində - Gündəlik Söz Oyunu" />
-    <meta property="og:description" content="Wordle Azərbaycan dilində - 6 cəhddə gizli sözü tapın. Hər gün yeni bir söz!" />
+    <meta property="og:title" content="Wordle Azərbaycan dilində — gündəlik söz oyunu" />
+    <meta property="og:description" content="Wordle AZ: 5 hərfli gizli sözü 6 cəhddə tapın. Hər gün yeni söz, statistika və nəticəni paylaşma." />
     <!-- Absolute URL: a relative path is ignored by every crawler. -->
     <meta property="og:image" content="https://wordleaz.synetrix.in/images/wordleaz_1200x630.png" />
+    <meta property="og:image:secure_url" content="https://wordleaz.synetrix.in/images/wordleaz_1200x630.png" />
+    <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Wordle Azərbaycan dilində" />
+    <meta property="og:image:alt" content="WordleAZ — Wordle Azərbaycan dilində" />
 
     <!-- Twitter / X card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Wordle Azərbaycan dilində - Gündəlik Söz Oyunu" />
-    <meta name="twitter:description" content="Wordle Azərbaycan dilində - 6 cəhddə gizli sözü tapın. Hər gün yeni bir söz!" />
+    <meta name="twitter:title" content="Wordle Azərbaycan dilində — gündəlik söz oyunu" />
+    <meta name="twitter:description" content="Wordle AZ: 5 hərfli gizli sözü 6 cəhddə tapın. Hər gün yeni söz, statistika və nəticəni paylaşma." />
     <meta name="twitter:image" content="https://wordleaz.synetrix.in/images/wordleaz_1200x630.png" />
+    <meta name="twitter:image:alt" content="WordleAZ — Wordle Azərbaycan dilində" />
 
     <meta name="theme-color" content="#6aaa64" />
+
+    <!-- Warm up the analytics connection; the game itself needs no third parties. -->
+    <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
+    <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
 
     <!-- Progressive web app -->
     <link rel="manifest" href="manifest.json" />
@@ -152,16 +178,26 @@
         height: 100%;
       }
       body {
-        height: 100%;
-        height: 100dvh;
+        min-height: 100%;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
         background-color: var(--color-background);
         margin: 0;
         padding: 0;
         /* Keep the on-screen keyboard above the iOS home indicator. */
         padding-bottom: env(safe-area-inset-bottom, 0px);
         box-sizing: border-box;
-        /* Prevent scrollbar appearing on page transition */
-        overflow-y: hidden;
+        /* The game fills the first screen; the about section is scrollable below. */
+        overflow-y: auto;
+      }
+      /* The game owns the first viewport.  A definite height keeps the board's
+         flex layout working now that the page itself can scroll. */
+      game-app {
+        display: block;
+        flex: 0 0 auto;
+        height: 100vh;
+        height: 100dvh;
       }
       /* Visible keyboard focus everywhere (custom elements style their own
          shadow DOM, this covers the consent bar and any light-DOM links). */
@@ -215,6 +251,74 @@
         border-color: var(--green);
         color: var(--white);
       }
+
+      /* ---- About / footer ---------------------------------------------
+         Real, visible content below the game.  It is plain HTML on purpose:
+         search engines do not have to execute JavaScript or look inside the
+         shadow DOM to find it, and players get a short explanation plus the
+         Android link without opening a modal. */
+      #site-footer {
+        flex: 0 0 auto;
+        width: 100%;
+        background-color: var(--color-tone-6);
+        color: var(--color-tone-1);
+        border-top: 1px solid var(--color-tone-4);
+      }
+      #site-footer .footer-inner {
+        max-width: var(--game-max-width);
+        margin: 0 auto;
+        padding: 24px 20px 32px;
+        box-sizing: border-box;
+      }
+      #site-footer h1 {
+        margin: 0 0 12px;
+        font-size: 18px;
+        line-height: 1.35;
+        letter-spacing: 0.01em;
+      }
+      #site-footer h2 {
+        margin: 20px 0 8px;
+        font-size: 15px;
+        line-height: 1.4;
+      }
+      #site-footer p,
+      #site-footer li {
+        margin: 0 0 10px;
+        font-size: 14px;
+        line-height: 1.6;
+        color: #5a5d5f;
+      }
+      #site-footer ul {
+        margin: 0 0 10px;
+        padding-left: 20px;
+      }
+      #site-footer a {
+        color: #3f7038;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+      #site-footer a:hover {
+        color: #2f5c2b;
+      }
+      #site-footer .android-link {
+        display: inline-block;
+        margin-top: 4px;
+        padding: 10px 16px;
+        border-radius: 6px;
+        background-color: #3f7038;
+        color: var(--white);
+        font-weight: 700;
+        text-decoration: none;
+      }
+      #site-footer .android-link:hover {
+        background-color: #2f5c2b;
+        color: var(--white);
+      }
+      #site-footer .footer-meta {
+        margin-top: 20px;
+        font-size: 12px;
+        color: #6a6d6f;
+      }
     </style>
     <!--
       Google Analytics 4 with Consent Mode v2.
@@ -244,12 +348,125 @@
         anonymize_ip: true
       });
     </script>
+
+    <!--
+      Structured data (schema.org, JSON-LD).
+
+      Why these types:
+        * WebSite          - lets Google associate the brand name "WordleAZ" and
+                             the Azerbaijani name with this URL.
+        * Organization     - publisher identity and sameAs links (Play Store,
+                             GitHub).  No address or contact data is invented.
+        * WebApplication +
+          VideoGame        - Google ignores a bare VideoGame type for rich
+                             results, so the game is co-typed.  "offers.price": 0
+                             marks it as free.
+        * MobileApplication- the Android fork on Google Play.  It is a separate
+                             SoftwareApplication entry because it is a different
+                             app on a different platform.
+
+      Deliberately absent: aggregateRating / review.  Those must reflect real
+      ratings, and fabricating them breaks Google's review-snippet guidelines.
+      Add them here only when there are genuine ratings to show.
+    -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://wordleaz.synetrix.in/#website",
+            "url": "https://wordleaz.synetrix.in/",
+            "name": "WordleAZ",
+            "alternateName": [
+              "Wordle Azərbaycan dilində",
+              "Wordle Azərbaycanca",
+              "Wordle AZ",
+              "Wordle Aze"
+            ],
+            "description": "Wordle Azərbaycan dilində — hər gün yeni 5 hərfli sözü 6 cəhddə tapmaq üçün pulsuz söz oyunu.",
+            "inLanguage": "az",
+            "publisher": { "@id": "https://wordleaz.synetrix.in/#organization" }
+          },
+          {
+            "@type": "Organization",
+            "@id": "https://wordleaz.synetrix.in/#organization",
+            "name": "WordleAZ",
+            "url": "https://wordleaz.synetrix.in/",
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://wordleaz.synetrix.in/images/wordleaz_logo_512x512.png",
+              "width": 512,
+              "height": 512
+            },
+            "sameAs": [
+              "https://github.com/Shahidsamadov/wordle-azerbaycan-dilinde-web",
+              "https://play.google.com/store/apps/details?id=com.synetrix.sozaz"
+            ]
+          },
+          {
+            "@type": ["VideoGame", "WebApplication"],
+            "@id": "https://wordleaz.synetrix.in/#game",
+            "name": "Wordle Azərbaycan dilində",
+            "alternateName": [
+              "Wordle Azərbaycanca",
+              "Wordle AZ",
+              "Wordle Aze"
+            ],
+            "url": "https://wordleaz.synetrix.in/",
+            "description": "Pulsuz gündəlik söz oyunu: 5 hərfli gizli Azərbaycan sözünü 6 cəhddə tapın.",
+            "image": "https://wordleaz.synetrix.in/images/wordleaz_1200x630.png",
+            "applicationCategory": "GameApplication",
+            "applicationSubCategory": "Word game",
+            "operatingSystem": "Any",
+            "browserRequirements": "JavaScript aktiv olmalıdır",
+            "inLanguage": "az",
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": 0,
+              "priceCurrency": "AZN"
+            },
+            "publisher": { "@id": "https://wordleaz.synetrix.in/#organization" },
+            "sameAs": [
+              "https://play.google.com/store/apps/details?id=com.synetrix.sozaz"
+            ]
+          },
+          {
+            "@type": ["VideoGame", "MobileApplication"],
+            "@id": "https://wordleaz.synetrix.in/#android",
+            "name": "WordleAZ — Wordle Azərbaycan dilində (Android)",
+            "url": "https://play.google.com/store/apps/details?id=com.synetrix.sozaz",
+            "description": "Wordle-in Azərbaycan dilində Android tətbiqi: hər gün yeni 5 hərfli söz, 6 cəhd.",
+            "applicationCategory": "GameApplication",
+            "operatingSystem": "Android",
+            "inLanguage": "az",
+            "isAccessibleForFree": true,
+            "installUrl": "https://play.google.com/store/apps/details?id=com.synetrix.sozaz",
+            "offers": {
+              "@type": "Offer",
+              "price": 0,
+              "priceCurrency": "AZN"
+            },
+            "publisher": { "@id": "https://wordleaz.synetrix.in/#organization" }
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
     <noscript>
-      <p style="padding: 16px; font-family: sans-serif; text-align: center;">
-        Wordle🇦🇿 oynamaq üçün JavaScript-i aktivləşdirməlisiniz.
-      </p>
+      <div style="padding: 16px; font-family: sans-serif; text-align: center;">
+        <p>
+          <strong>Wordle Azərbaycan dilində (WordleAZ)</strong> — hər gün yeni 5 hərfli sözü 6 cəhddə tapmaq üçün
+          pulsuz söz oyunu.
+        </p>
+        <p>
+          Oyunu oynamaq üçün JavaScript-i aktivləşdirməlisiniz. Telefonda isə
+          <a href="https://play.google.com/store/apps/details?id=com.synetrix.sozaz">Android tətbiqini</a> istifadə edə
+          bilərsiniz.
+        </p>
+      </div>
     </noscript>
 
     <!--
@@ -288,5 +505,49 @@
         });
       }
     </script>
+
+    <!--
+      Visible about section.  It gives crawlers (and curious players) real text
+      instead of only a JavaScript-rendered shadow DOM, and it is the canonical
+      place to link the Android fork on Google Play.
+    -->
+    <footer id="site-footer">
+      <div class="footer-inner">
+        <h1>Wordle Azərbaycan dilində — WordleAZ</h1>
+        <p>
+          WordleAZ (Wordle AZ, Wordle Azərbaycanca) — hər gün yeni bir beşhərfli Azərbaycan sözünü altı cəhddə tapmağa
+          əsaslanan pulsuz gündəlik söz oyunu. Qeydiyyat və server tələb olunmur: oyun birbaşa brauzerdə işləyir və
+          nəticələriniz cihazınızda saxlanılır.
+        </p>
+
+        <h2>Necə oynamaq olar?</h2>
+        <ul>
+          <li>Hər söz <strong>beş hərfdən</strong> ibarətdir və sizə <strong>altı cəhd</strong> verilir.</li>
+          <li>Yaşıl xana hərfin doğru yerdə olduğunu, sarı xana isə sözün içində başqa yerdə olduğunu göstərir.</li>
+          <li>Boz xana həmin hərfin gizli sözdə olmadığını bildirir.</li>
+        </ul>
+
+        <h2>Android tətbiqi</h2>
+        <p>
+          Oyunu telefonda tətbiq kimi də oynaya bilərsiniz:
+          <a
+            class="android-link"
+            href="https://play.google.com/store/apps/details?id=com.synetrix.sozaz"
+            rel="noopener"
+            >WordleAZ — Google Play-də Android tətbiqi</a
+          >
+        </p>
+
+        <p>
+          Hər gün yerli gecə yarısı yeni söz açılır. Statistikanızı, seriyanızı və nəticənizi dostlarınızla paylaşa
+          bilərsiniz.
+        </p>
+
+        <p class="footer-meta">
+          Bu, orijinal Wordle oyunundan ilhamlanan qeyri-rəsmi, qeyri-kommersiya layihəsidir və The New York Times
+          şirkəti ilə əlaqəli deyil.
+        </p>
+      </div>
+    </footer>
   </body>
 </html>
